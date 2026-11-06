@@ -288,7 +288,3 @@ Add your own images to `docs/screenshots/` and keep the links below.
 - Return and refund policy pages and workflow.
 - Error tracking service and automated tests.
 
-## Author
-
-- **Name:** _Your name_
-- **Contact:** _Your email or profile link_
