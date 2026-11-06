@@ -1,69 +1,88 @@
-import Image from "next/image";
+import { Suspense } from "react";
+import Link from "next/link";
+import { connection } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import ProductCard from "@/components/ProductCard";
+
+async function FeaturedProducts() {
+  await connection();
+
+  const supabase = await createClient();
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("*")
+    .eq("is_featured", true)
+    .order("rating", { ascending: false })
+    .limit(8);
+
+  if (error) {
+    return (
+      <p className="text-red-400">Could not load products: {error.message}</p>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-2 gap-4 sm:gap-8 lg:grid-cols-4">
+      {products?.map((product) => (
+        <ProductCard key={product.id} product={product} />
+      ))}
+    </div>
+  );
+}
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <main>
+      <section className="relative overflow-hidden border-b-4 border-paper">
+        {/* Diagonal track stripes */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-6 top-0 hidden h-full w-48 md:block"
+        >
+          <div className="stripe-in absolute right-0 top-0 h-full w-10 -skew-x-12 bg-gold" />
+          <div className="stripe-in anim-d1 absolute right-14 top-0 h-full w-10 -skew-x-12 bg-paper" />
+          <div className="stripe-in anim-d2 absolute right-28 top-0 h-full w-10 -skew-x-12 bg-signal" />
+        </div>
+
+        <div className="relative mx-auto max-w-6xl px-6 py-16 sm:px-8 md:py-28">
+          <h1 className="max-w-2xl text-5xl md:text-7xl">
+            Lace up like it’s 1985.
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="rise anim-d1 mt-8 max-w-md text-lg text-gray-300">
+            Running, court and everyday sneakers in UK sizes 6 to 11, in black
+            and white.
           </p>
+          <div className="rise anim-d2 mt-10 flex flex-wrap gap-4">
+            <Link
+              href="/shop"
+              className="bg-gold px-6 py-3 font-bold text-ink shadow-hard"
+            >
+              Shop sneakers
+            </Link>
+            <Link
+              href="/orders"
+              className="border-2 border-paper px-6 py-3 font-bold hover:bg-paper hover:text-ink"
+            >
+              My orders
+            </Link>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-6 py-14 sm:px-8">
+        <h2 className="mb-8 text-3xl">Featured pairs</h2>
+        <Suspense
+          fallback={<p className="text-gray-400">Loading sneakers...</p>}
+        >
+          <FeaturedProducts />
+        </Suspense>
+      </section>
+
+      <section className="border-t-4 border-paper bg-ink">
+        <p className="mx-auto max-w-6xl px-6 py-6 text-gray-300 sm:px-8">
+          Pay with card, UPI, QR code, net banking, wallet or cash on delivery.
+        </p>
+      </section>
+    </main>
   );
 }
