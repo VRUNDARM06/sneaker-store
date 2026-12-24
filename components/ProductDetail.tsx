@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, ViewTransition } from "react";
+import ProductImage from "@/components/ProductImage";
 import ProductOptions from "@/components/ProductOptions";
 
 type Variant = {
@@ -44,6 +45,10 @@ export default function ProductDetail({
   const images = allImages.filter((url) => !failed.includes(url));
   const mainImage = images[selectedIndex] ?? images[0];
 
+  const isWhiteColor = color.toLowerCase().includes("white");
+  const isMainWhite =
+    isWhiteColor || (mainImage ?? "").toLowerCase().includes("white");
+
   function changeColor(c: string) {
     setColor(c);
     setSelectedIndex(0);
@@ -60,17 +65,30 @@ export default function ProductDetail({
 
   return (
     <div className="grid gap-10 md:grid-cols-2">
-      <div className="rise">
-        <div className="border-2 border-paper bg-[#ffffff] shadow-hard">
+      <div>
+        <div
+          className={`border-2 border-paper shadow-hard ${
+            isMainWhite ? "bg-[#efe8dc]" : "bg-[#ffffff]"
+          }`}
+        >
           {mainImage ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={mainImage}
-              src={mainImage}
-              alt={`${product.name} in ${color}`}
-              onError={() => markFailed(mainImage)}
-              className="fade-in aspect-[4/3] w-full object-contain"
-            />
+            <ViewTransition
+              name={`sneaker-image-${product.id}`}
+              share="sneaker-morph"
+            >
+              <div className="relative aspect-[4/3] w-full">
+                <ProductImage
+                  key={mainImage}
+                  src={mainImage}
+                  alt={`${product.name} in ${color}`}
+                  sizes="(min-width: 768px) 50vw, 100vw"
+                  eager
+                  tone={isMainWhite ? "beige" : "white"}
+                  onError={() => markFailed(mainImage)}
+                  className="object-contain"
+                />
+              </div>
+            </ViewTransition>
           ) : (
             <div className="flex aspect-[4/3] items-center justify-center text-ink">
               No photo yet
@@ -80,24 +98,32 @@ export default function ProductDetail({
 
         {images.length > 1 && (
           <div className="mt-6 flex flex-wrap gap-3">
-            {images.map((url, index) => (
-              <button
-                key={url}
-                type="button"
-                onClick={() => setSelectedIndex(index)}
-                className={`h-16 w-20 overflow-hidden border-2 bg-[#ffffff] hover:-translate-y-1 hover:border-gold ${
-                  index === selectedIndex ? "border-gold" : "border-gray-500"
-                }`}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={url}
-                  alt={`${product.name} view ${index + 1}`}
-                  onError={() => markFailed(url)}
-                  className="h-full w-full object-contain"
-                />
-              </button>
-            ))}
+            {images.map((url, index) => {
+              const isThumbWhite =
+                isWhiteColor || url.toLowerCase().includes("white");
+
+              return (
+                <button
+                  key={url}
+                  type="button"
+                  onClick={() => setSelectedIndex(index)}
+                  className={`relative h-16 w-20 overflow-hidden border-2 hover:-translate-y-1 hover:border-gold ${
+                    isThumbWhite ? "bg-[#efe8dc]" : "bg-[#ffffff]"
+                  } ${
+                    index === selectedIndex ? "border-gold" : "border-gray-500"
+                  }`}
+                >
+                  <ProductImage
+                    src={url}
+                    alt={`${product.name} view ${index + 1}`}
+                    sizes="80px"
+                    tone={isThumbWhite ? "beige" : "white"}
+                    onError={() => markFailed(url)}
+                    className="object-contain"
+                  />
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

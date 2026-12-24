@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { QRCodeSVG } from "qrcode.react";
 import { createClient } from "@/lib/supabase/client";
 import { cityFor, isValidPincodeFormat } from "@/lib/pincode";
 import { usePincodeLookup } from "@/lib/usePincodeLookup";
+import { newUuid } from "@/lib/uuid";
+import PaymentPopup, { type Method } from "@/components/PaymentPopup";
 
 type CartRow = {
   id: string;
@@ -45,35 +46,12 @@ type AddressValues = {
   locality: string;
 };
 
-type Method = "card" | "upi" | "qr" | "netbanking" | "wallet" | "cod";
-
-const FAILING_BANK = "Test Bank (always fails)";
-const BANKS = [
-  "State Bank of India",
-  "HDFC Bank",
-  "ICICI Bank",
-  "Axis Bank",
-  "Kotak Mahindra Bank",
-  FAILING_BANK,
-];
-const WALLETS = ["Paytm", "PhonePe", "Amazon Pay", "MobiKwik"];
-const METHODS: { id: Method; label: string }[] = [
-  { id: "card", label: "Card" },
-  { id: "upi", label: "UPI" },
-  { id: "qr", label: "QR Code" },
-  { id: "netbanking", label: "Net Banking" },
-  { id: "wallet", label: "Wallet" },
-  { id: "cod", label: "Cash on Delivery" },
-];
-
 const SAVED_COLUMNS =
   "id, full_name, phone, line, city, state, pincode, district, locality";
 
 const inputClass = "w-full border-2 border-ink bg-[#ffffff] px-3 py-2 text-ink";
 const lockedInputClass =
   "w-full cursor-not-allowed border-2 border-ink bg-ink/10 px-3 py-2 text-ink";
-const noticeClass =
-  "border-2 border-dashed border-ink bg-gold/30 p-3 text-sm text-ink";
 const optionClass = (selected: boolean) =>
   `w-full border-2 px-3 py-2 text-left text-sm ${
     selected
@@ -112,23 +90,17 @@ export default function CheckoutPage() {
   );
   const locked = selectedId === "new" && pin.status === "success";
 
-  // Fake payment popup
+  // Payment popup
   const [showPayment, setShowPayment] = useState(false);
-  const [method, setMethod] = useState<Method>("card");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardName, setCardName] = useState("");
-  const [expiry, setExpiry] = useState("");
-  const [cvv, setCvv] = useState("");
-  const [upiId, setUpiId] = useState("");
-  const [bank, setBank] = useState("");
-  const [wallet, setWallet] = useState("");
+  // Test payments (card, net banking, wallet, QR, Pay Later) are on or off in the database
+  const [fakeEnabled, setFakeEnabled] = useState(false);
   const [payError, setPayError] = useState("");
   const [paying, setPaying] = useState(false);
-
-  // QR payment
-  const [qrSessionId, setQrSessionId] = useState<string | null>(null);
-  const [qrError, setQrError] = useState("");
   const placingRef = useRef(false);
+
+  // One key for each payment attempt. Sending the same key again returns the
+  // order that was already placed, so a repeated request can never create two.
+  const orderKeyRef = useRef("");
 
   useEffect(() => {
     async function load() {
@@ -146,8 +118,12 @@ export default function CheckoutPage() {
       const { count } = await supabase
         .from("orders")
         .select("id", { count: "exact", head: true })
+        .not("status", "in", "(cancelled,expired,payment_failed)")
         .eq("user_id", user.id);
       setFirstOrder((count ?? 0) === 0);
+
+      const { data: fakeOn } = await supabase.rpc("fake_payments_enabled");
+      setFakeEnabled(fakeOn === true);
 
       // Saved addresses, most recently used first
       const { data: saved } = await supabase
@@ -187,52 +163,6 @@ export default function CheckoutPage() {
     }
     load();
   }, [router]);
-
-  // Create a QR payment session when the QR tab is opened
-  useEffect(() => {
-    if (!showPayment || method !== "qr" || qrSessionId) return;
-
-    let cancelled = false;
-
-    async function createSession() {
-      setQrError("");
-      const supabase = createClient();
-      const { data, error } = await supabase.rpc("create_payment_session");
-      if (cancelled) return;
-      if (error) {
-        setQrError(error.message);
-        return;
-      }
-      setQrSessionId(data as string);
-    }
-
-    createSession();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [showPayment, method, qrSessionId]);
-
-  // Check every 2 seconds whether the QR was scanned and confirmed
-  useEffect(() => {
-    if (!showPayment || method !== "qr" || !qrSessionId) return;
-
-    const supabase = createClient();
-    const sessionId = qrSessionId;
-
-    const timer = setInterval(async () => {
-      const { data } = await supabase.rpc("get_payment_session", {
-        p_id: sessionId,
-      });
-      if (data && data.length > 0 && data[0].status === "paid") {
-        clearInterval(timer);
-        finishQrOrder(sessionId);
-      }
-    }, 2000);
-
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showPayment, method, qrSessionId]);
 
   // Fill in the location fields when the PIN code lookup succeeds, and clear
   // them again when the PIN code is changed or becomes invalid.
@@ -441,31 +371,14 @@ export default function CheckoutPage() {
     }
 
     setPayError("");
+    orderKeyRef.current = newUuid();
     setShowPayment(true);
   }
 
   function closePopup() {
     setShowPayment(false);
-    setQrSessionId(null);
-    setQrError("");
     setPayError("");
     placingRef.current = false;
-  }
-
-  function chooseMethod(m: Method) {
-    setMethod(m);
-    setPayError("");
-  }
-
-  function formatCardNumber(value: string) {
-    const digits = value.replace(/\D/g, "").slice(0, 16);
-    return digits.replace(/(.{4})/g, "$1 ").trim();
-  }
-
-  function formatExpiry(value: string) {
-    const digits = value.replace(/\D/g, "").slice(0, 4);
-    if (digits.length <= 2) return digits;
-    return digits.slice(0, 2) + "/" + digits.slice(2);
   }
 
   const addressPayload = {
@@ -479,8 +392,9 @@ export default function CheckoutPage() {
     locality,
   };
 
-  // Places the order after the QR payment was confirmed
-  async function finishQrOrder(sessionId: string) {
+  // Places the order. Cash on Delivery is complete right away. A UPI order waits
+  // as "pending payment" while the customer pays on the order page.
+  async function placeOrder(method: Method, sessionId?: string) {
     if (placingRef.current) return;
     placingRef.current = true;
     setPayError("");
@@ -489,133 +403,25 @@ export default function CheckoutPage() {
     const supabase = createClient();
     const { data, error } = await supabase.rpc("place_order", {
       p_address: addressPayload,
-      p_payment_method: "qr",
-      p_session: sessionId,
+      p_payment_method: method,
+      ...(sessionId ? { p_session: sessionId } : {}),
+      p_idempotency_key: orderKeyRef.current || null,
     });
 
     if (error) {
       setPaying(false);
       setPayError(error.message);
-      setQrSessionId(null);
       placingRef.current = false;
       return;
     }
 
-    router.push(`/order-success/${data}`);
-  }
-
-  // Button for testing without a phone
-  async function simulateScan() {
-    if (!qrSessionId) return;
-    setPayError("");
-
-    const supabase = createClient();
-    const { data, error } = await supabase.rpc("confirm_payment_session", {
-      p_id: qrSessionId,
-    });
-
-    if (error || !data) {
-      setPayError(
-        error?.message ??
-          "This QR code has expired. Close the popup and try again.",
-      );
-      return;
-    }
-
-    finishQrOrder(qrSessionId);
-  }
-
-  async function handlePay(e: React.FormEvent) {
-    e.preventDefault();
-    setPayError("");
-
-    if (method === "qr") return;
-
-    const digits = cardNumber.replace(/\s/g, "");
-
-    // 1. Check the form for the chosen method
-    if (method === "card") {
-      if (digits.length !== 16) {
-        setPayError("Card number must be 16 digits.");
-        return;
-      }
-      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry)) {
-        setPayError("Expiry must look like MM/YY, for example 12/30.");
-        return;
-      }
-      if (!/^\d{3}$/.test(cvv)) {
-        setPayError("CVV must be 3 digits.");
-        return;
-      }
-    }
-
-    if (method === "upi" && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(upiId.trim())) {
-      setPayError("Enter a valid UPI ID, for example test@upi.");
-      return;
-    }
-
-    if (method === "netbanking" && !bank) {
-      setPayError("Please choose a bank.");
-      return;
-    }
-
-    if (method === "wallet" && !wallet) {
-      setPayError("Please choose a wallet.");
-      return;
-    }
-
-    setPaying(true);
-
-    // 2. Pretend the bank is thinking...
-    await new Promise((resolve) =>
-      setTimeout(resolve, method === "cod" ? 800 : 2000),
+    // UPI: the order page opens the payment window straight away.
+    // The other methods are complete (paid, or to be paid later).
+    router.push(
+      method === "upi"
+        ? `/order-success/${data}?pay=1`
+        : `/order-success/${data}`,
     );
-
-    // 3. Fake success or failure
-    if (method === "card") {
-      if (digits === "4000000000000002") {
-        setPayError("Payment declined by the bank (test card). Try again.");
-        setPaying(false);
-        return;
-      }
-      if (digits !== "4111111111111111") {
-        setPayError(
-          "This is a fake payment. Use the test card 4111 1111 1111 1111.",
-        );
-        setPaying(false);
-        return;
-      }
-    }
-
-    if (method === "upi" && upiId.trim().toLowerCase() === "failure@upi") {
-      setPayError("UPI payment failed (test ID). Try another UPI ID.");
-      setPaying(false);
-      return;
-    }
-
-    if (method === "netbanking" && bank === FAILING_BANK) {
-      setPayError(
-        "Net banking payment failed (test bank). Choose another bank.",
-      );
-      setPaying(false);
-      return;
-    }
-
-    // 4. Save the order
-    const supabase = createClient();
-    const { data, error } = await supabase.rpc("place_order", {
-      p_address: addressPayload,
-      p_payment_method: method,
-    });
-
-    setPaying(false);
-
-    if (error) {
-      setPayError(error.message);
-      return;
-    }
-
-    router.push(`/order-success/${data}`);
   }
 
   if (loading) {
@@ -943,252 +749,16 @@ export default function CheckoutPage() {
         </div>
       </div>
 
-      {/* Fake payment popup */}
+      {/* Payment popup */}
       {showPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={handlePay}
-            className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto bg-white p-6 text-black"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-2xl">Test Payment</h2>
-              <button
-                type="button"
-                onClick={closePopup}
-                disabled={paying}
-                className="text-3xl leading-none text-ink/60 hover:text-ink disabled:opacity-30"
-              >
-                ×
-              </button>
-            </div>
-
-            {/* Payment method tabs */}
-            <div className="flex flex-wrap gap-2">
-              {METHODS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  disabled={paying}
-                  onClick={() => chooseMethod(m.id)}
-                  className={`border-2 border-ink px-3 py-1 text-sm font-bold ${
-                    method === m.id
-                      ? "bg-ink text-paper"
-                      : "bg-[#ffffff] text-ink hover:bg-gold"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Card */}
-            {method === "card" && (
-              <>
-                <p className={noticeClass}>
-                  Fake payment. Test card: <strong>4111 1111 1111 1111</strong>,
-                  any future expiry, any 3-digit CVV. To test a failure, use{" "}
-                  <strong>4000 0000 0000 0002</strong>.
-                </p>
-
-                <div>
-                  <label className="mb-1 block font-bold">Card number</label>
-                  <input
-                    inputMode="numeric"
-                    placeholder="4111 1111 1111 1111"
-                    value={cardNumber}
-                    onChange={(e) =>
-                      setCardNumber(formatCardNumber(e.target.value))
-                    }
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block font-bold">Name on card</label>
-                  <input
-                    value={cardName}
-                    onChange={(e) => setCardName(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block font-bold">
-                      Expiry (MM/YY)
-                    </label>
-                    <input
-                      inputMode="numeric"
-                      placeholder="12/30"
-                      value={expiry}
-                      onChange={(e) => setExpiry(formatExpiry(e.target.value))}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block font-bold">CVV</label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={3}
-                      value={cvv}
-                      onChange={(e) =>
-                        setCvv(e.target.value.replace(/\D/g, ""))
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-
-            {/* UPI */}
-            {method === "upi" && (
-              <>
-                <p className={noticeClass}>
-                  Fake payment. Any valid-looking UPI ID works, like{" "}
-                  <strong>test@upi</strong>. To test a failure, use{" "}
-                  <strong>failure@upi</strong>.
-                </p>
-                <div>
-                  <label className="mb-1 block font-bold">UPI ID</label>
-                  <input
-                    placeholder="name@upi"
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-              </>
-            )}
-
-            {/* QR code */}
-            {method === "qr" && (
-              <>
-                <p className={noticeClass}>
-                  Fake payment. Scan this QR code with your phone camera and tap{" "}
-                  <strong>Confirm payment</strong>. This page will place your
-                  order automatically.
-                </p>
-
-                {qrError && (
-                  <p className="text-sm font-bold text-[#b3261e]">{qrError}</p>
-                )}
-
-                {!qrSessionId && !qrError && (
-                  <p className="py-8 text-center text-sm text-ink/70">
-                    Creating QR code...
-                  </p>
-                )}
-
-                {qrSessionId && (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="border-2 border-ink bg-[#ffffff] p-3">
-                      <QRCodeSVG
-                        value={`${window.location.origin}/pay/${qrSessionId}`}
-                        size={200}
-                      />
-                    </div>
-
-                    <p className="text-sm">
-                      {paying
-                        ? "Payment received! Placing your order..."
-                        : `Waiting for payment of ${totalText}...`}
-                    </p>
-
-                    {window.location.hostname === "localhost" && !paying && (
-                      <p className="border-2 border-dashed border-ink bg-[#ffe3e0] p-3 text-xs text-ink">
-                        You opened this site as localhost, so a phone cannot
-                        open this QR code. Use the button below, or open the
-                        site with the network address of your computer.
-                      </p>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={paying}
-                      onClick={simulateScan}
-                      className="w-full border-2 border-ink py-2 text-sm font-bold hover:bg-gold disabled:opacity-50"
-                    >
-                      Simulate scan (no phone needed)
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Net banking */}
-            {method === "netbanking" && (
-              <>
-                <p className={noticeClass}>
-                  Fake payment. Choose any bank. The last one always fails, so
-                  you can test a failed payment.
-                </p>
-                <div className="space-y-2">
-                  {BANKS.map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setBank(b)}
-                      className={optionClass(bank === b)}
-                    >
-                      {b}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {/* Wallet */}
-            {method === "wallet" && (
-              <>
-                <p className={noticeClass}>
-                  Fake payment. Choose any wallet, and the payment will succeed.
-                </p>
-                <div className="space-y-2">
-                  {WALLETS.map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => setWallet(w)}
-                      className={optionClass(wallet === w)}
-                    >
-                      {w}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {/* Cash on delivery */}
-            {method === "cod" && (
-              <p className={noticeClass}>
-                You pay <strong>{totalText}</strong> in cash when your order is
-                delivered. Nothing is charged now.
-              </p>
-            )}
-
-            {payError && (
-              <p className="text-sm font-bold text-[#b3261e]">{payError}</p>
-            )}
-
-            {method !== "qr" && (
-              <button
-                type="submit"
-                disabled={paying}
-                className="w-full bg-ink py-3 font-bold text-paper shadow-hard disabled:opacity-60"
-              >
-                {paying
-                  ? method === "cod"
-                    ? "Placing order..."
-                    : "Processing payment..."
-                  : method === "cod"
-                    ? `Place order · Pay ${totalText} on delivery`
-                    : `Pay ${totalText}`}
-              </button>
-            )}
-          </form>
-        </div>
+        <PaymentPopup
+          total={total}
+          fakeEnabled={fakeEnabled}
+          paying={paying}
+          error={payError}
+          onClose={closePopup}
+          onPlace={placeOrder}
+        />
       )}
     </main>
   );

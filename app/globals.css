@@ -275,3 +275,80 @@ a.shadow-hard:not(.card):active {
     color: #000000 !important;
   }
 }
+
+/* Faster, lighter animations */
+h1 {
+  animation-duration: 0.25s;
+}
+
+.rise {
+  animation-duration: 0.25s;
+}
+
+.card,
+.card:nth-child(n) {
+  animation-duration: 0.25s;
+  animation-delay: 0ms;
+}
+
+.stripe-in {
+  animation-duration: 0.4s;
+}
+
+.anim-d1 {
+  animation-delay: 0.03s;
+}
+
+.anim-d2 {
+  animation-delay: 0.06s;
+}
+
+.anim-d3 {
+  animation-delay: 0.09s;
+}
+
+/* Page transitions: Crossfade & Subtle Slide (16px upward glide) */
+@keyframes page-fade-out {
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+@keyframes page-fade-slide-in {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+::view-transition-old(.page-exit) {
+  animation: page-fade-out 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+::view-transition-new(.page-enter) {
+  animation: page-fade-slide-in 250ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+/* Shared Element Transition (Product Card -> Product Detail) */
+::view-transition-group(.sneaker-morph) {
+  animation-duration: 300ms;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Keep View Transitions disabled for reduced-motion users */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+  }
+}

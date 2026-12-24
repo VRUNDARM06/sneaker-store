@@ -1,30 +1,29 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import ProductCard from "@/components/ProductCard";
+import { getFeaturedProducts } from "@/lib/catalog";
 
 async function FeaturedProducts() {
-  await connection();
-
-  const supabase = await createClient();
-  const { data: products, error } = await supabase
-    .from("products")
-    .select("*")
-    .eq("is_featured", true)
-    .order("rating", { ascending: false })
-    .limit(8);
-
-  if (error) {
+  let products: Awaited<ReturnType<typeof getFeaturedProducts>>;
+  try {
+    products = await getFeaturedProducts();
+  } catch {
     return (
-      <p className="text-red-400">Could not load products: {error.message}</p>
+      <p className="text-red-400">
+        Could not load the products. Please refresh the page.
+      </p>
     );
   }
 
   return (
     <div className="grid grid-cols-2 gap-4 sm:gap-8 lg:grid-cols-4">
-      {products?.map((product) => (
-        <ProductCard key={product.id} product={product} />
+      {products.map((product, index) => (
+        <ProductCard
+          key={product.id}
+          product={product}
+          eager={index < 4}
+          priority={index < 2}
+        />
       ))}
     </div>
   );
@@ -69,10 +68,22 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-6 py-14 sm:px-8">
+      <section className="mx-auto max-w-6xl px-4 py-14 sm:px-8">
         <h2 className="mb-8 text-3xl">Featured pairs</h2>
         <Suspense
-          fallback={<p className="text-gray-400">Loading sneakers...</p>}
+          fallback={
+            <div
+              aria-hidden="true"
+              className="grid grid-cols-2 gap-4 sm:gap-8 lg:grid-cols-4"
+            >
+              {Array.from({ length: 4 }).map((_, index) => (
+                <div
+                  key={index}
+                  className="h-72 animate-pulse border-2 border-gray-600 bg-ink/50"
+                />
+              ))}
+            </div>
+          }
         >
           <FeaturedProducts />
         </Suspense>

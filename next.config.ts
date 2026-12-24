@@ -1,5 +1,15 @@
 import type { NextConfig } from "next";
 
+// Photos stored in your Supabase project are resized and compressed by Next.js
+// before they reach the browser. Only your own project is allowed.
+const supabaseHost = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").hostname;
+  } catch {
+    return "";
+  }
+})();
+
 const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -31,8 +41,24 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  allowedDevOrigins: ["192.168.56.1:3000"],
+  allowedDevOrigins: [
+    "192.168.1.33",
+    "*.trycloudflare.com",
+    "*.pinggy.link",
+    "*.pinggy.net",
+  ],
   poweredByHeader: false,
+  images: {
+    remotePatterns: supabaseHost
+      ? [
+          {
+            protocol: "https",
+            hostname: supabaseHost,
+            pathname: "/storage/v1/object/public/**",
+          },
+        ]
+      : [],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

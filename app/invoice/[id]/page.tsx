@@ -63,6 +63,7 @@ const METHOD_LABELS: Record<string, string> = {
   netbanking: "Net Banking",
   wallet: "Wallet",
   cod: "Cash on Delivery",
+  paylater: "Pay Later",
 };
 
 const cell = "border border-ink px-2 py-1";
@@ -116,6 +117,18 @@ function InvoiceDetails() {
     );
   }
 
+  if (order.status !== "paid" && order.status !== "placed") {
+    return (
+      <div>
+        <p className="text-gray-300">
+          The invoice will be available after your payment is confirmed.
+        </p>
+        <Link href="/orders" className="mt-4 inline-block underline">
+          Back to orders
+        </Link>
+      </div>
+    );
+  }
   const seller = order.seller;
   const isCod = order.payment_method === "cod";
   const methodLabel =
@@ -434,7 +447,11 @@ function InvoiceDetails() {
             </p>
             <p>
               <span className="font-bold">Payment status:</span>{" "}
-              {isCod ? "To be paid on delivery" : order.status.toUpperCase()}
+              {order.payment_method === "paylater"
+                ? "Pay later (not yet paid)"
+                : isCod
+                  ? "To be paid on delivery"
+                  : order.status.toUpperCase()}
             </p>
             <p className="mt-3 text-ink/70">
               Prices include GST. This is a computer-generated invoice.

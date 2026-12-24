@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import ProductImage from "@/components/ProductImage";
 
 type CartRow = {
   id: string;
@@ -157,13 +158,15 @@ export default function CartPage() {
                 key={item.id}
                 className="flex flex-col gap-4 border-2 border-gray-700 p-4 sm:flex-row"
               >
-                <div className="h-44 w-full shrink-0 border-2 border-paper bg-[#ffffff] sm:h-24 sm:w-32">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photoFor(item)}
-                    alt={`${product.name} in ${variant.color}`}
-                    className="h-full w-full object-contain"
-                  />
+                <div className="relative h-44 w-full shrink-0 border-2 border-paper bg-[#ffffff] sm:h-24 sm:w-32">
+                  {photoFor(item) && (
+                    <ProductImage
+                      src={photoFor(item)}
+                      alt={`${product.name} in ${variant.color}`}
+                      sizes="(min-width: 640px) 128px, 100vw"
+                      className="object-contain"
+                    />
+                  )}
                 </div>
 
                 <div className="min-w-0 flex-1">

@@ -8,6 +8,7 @@ type Product = {
   name: string;
   brand: string;
   category: string;
+  gender?: string;
   price: number;
   discount_price: number | null;
   images: string[];
@@ -46,10 +47,9 @@ export default function ShopGrid({ products }: { products: Product[] }) {
   );
 
   const visible = useMemo(() => {
-    const list =
-      category === "All"
-        ? [...products]
-        : products.filter((p) => p.category === category);
+    const list = products.filter(
+      (p) => category === "All" || p.category === category,
+    );
 
     switch (sort) {
       case "price-asc":
@@ -104,7 +104,7 @@ export default function ShopGrid({ products }: { products: Product[] }) {
         </label>
       </div>
 
-      <p className="mb-6 text-gray-300">
+      <p role="status" className="mb-6 text-gray-300">
         {visible.length} {visible.length === 1 ? "sneaker" : "sneakers"}
       </p>
 
@@ -120,8 +120,13 @@ export default function ShopGrid({ products }: { products: Product[] }) {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:gap-8 lg:grid-cols-4">
-          {visible.map((product) => (
-            <ProductCard key={product.id} product={product} />
+          {visible.map((product, index) => (
+            <ProductCard
+              key={product.id}
+              product={product}
+              eager={index < 4}
+              priority={index < 2}
+            />
           ))}
         </div>
       )}

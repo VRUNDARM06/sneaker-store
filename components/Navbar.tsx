@@ -3,68 +3,89 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
+
+// The browser Supabase library is big (about 67 KB). It is loaded just after the
+// page is shown, instead of being part of the first download of every page.
+let clientPromise: Promise<SupabaseClient> | null = null;
+function getClient(): Promise<SupabaseClient> {
+  clientPromise ??= import("@/lib/supabase/client").then((module) =>
+    module.createClient(),
+  );
+  return clientPromise;
+}
 
 export default function Navbar() {
   const pathname = usePathname();
+  const [userId, setUserId] = useState<string | null>(null);
   const [userName, setUserName] = useState<string | null>(null);
-  const [loggedIn, setLoggedIn] = useState(false);
   const [checked, setChecked] = useState(false);
   const [cartCount, setCartCount] = useState(0);
+  const loggedIn = userId !== null;
+
+  // Who is logged in. This reads the session saved in the browser, so it
+  // does not need a trip to the server on every page.
+  useEffect(() => {
+    let stopped = false;
+    let unsubscribe = () => {};
+
+    function apply(session: Session | null) {
+      if (stopped) return;
+      const user = session?.user ?? null;
+      const fullName = (
+        user?.user_metadata?.full_name as string | undefined
+      )?.trim();
+      setUserId(user?.id ?? null);
+      setUserName(
+        fullName
+          ? fullName.split(" ")[0]
+          : (user?.email?.split("@")[0] ?? null),
+      );
+      setChecked(true);
+    }
+
+    getClient().then((supabase) => {
+      if (stopped) return;
+      supabase.auth.getSession().then(({ data }) => apply(data.session));
+      const { data: listener } = supabase.auth.onAuthStateChange(
+        (_event, session) => apply(session),
+      );
+      unsubscribe = () => listener.subscription.unsubscribe();
+    });
+
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  }, []);
 
   const loadCartCount = useCallback(async () => {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
+    if (!userId) {
       setCartCount(0);
       return;
     }
 
+    const supabase = await getClient();
     const { data } = await supabase
       .from("cart_items")
       .select("quantity")
-      .eq("user_id", user.id);
+      .eq("user_id", userId);
 
     setCartCount((data ?? []).reduce((sum, row) => sum + row.quantity, 0));
-  }, []);
+  }, [userId]);
 
-  useEffect(() => {
-    const supabase = createClient();
-
-    function updateUser(
-      user: {
-        email?: string;
-        user_metadata?: { full_name?: string };
-      } | null,
-    ) {
-      const fullName = user?.user_metadata?.full_name?.trim();
-      const shortName = fullName
-        ? fullName.split(" ")[0]
-        : (user?.email?.split("@")[0] ?? null);
-
-      setLoggedIn(!!user);
-      setUserName(shortName);
-      setChecked(true);
-    }
-
-    supabase.auth.getUser().then(({ data }) => updateUser(data.user));
-
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => updateUser(session?.user ?? null),
-    );
-
-    return () => listener.subscription.unsubscribe();
-  }, []);
-
-  // Refresh the cart count when the page changes or the user logs in/out
+  // Count the cart when someone logs in or out
   useEffect(() => {
     loadCartCount();
-  }, [pathname, loggedIn, loadCartCount]);
+  }, [loadCartCount]);
 
-  // Refresh the cart count when something is added to the cart
+  // The cart is emptied when an order is placed
+  const afterOrder = pathname.startsWith("/order-success");
+  useEffect(() => {
+    if (afterOrder) loadCartCount();
+  }, [afterOrder, loadCartCount]);
+
+  // Count again when something is added to or removed from the cart
   useEffect(() => {
     window.addEventListener("cart-updated", loadCartCount);
     return () => window.removeEventListener("cart-updated", loadCartCount);
@@ -110,7 +131,7 @@ export default function Navbar() {
               Sneaker Store
             </Link>
 
-            <div className="flex items-center gap-x-4 sm:gap-x-6">
+            <div className="flex min-h-9 items-center gap-x-4 sm:gap-x-6">
               {/* Links: computer only */}
               <div className="hidden items-center gap-x-6 sm:flex">
                 {linkItems}

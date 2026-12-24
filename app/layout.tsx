@@ -5,6 +5,7 @@ import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import ChatWidgetLoader from "@/components/ChatWidgetLoader";
 
 const slab = Alfa_Slab_One({
   weight: "400",
@@ -36,7 +37,11 @@ export default function RootLayout({
         </Suspense>
         <div className="flex-1">{children}</div>
         <Footer />
-        <Analytics />
+        <Suspense fallback={null}>
+          <ChatWidgetLoader />
+        </Suspense>
+        {/* The visitor counter only exists on Vercel. Elsewhere its script would give a 404 error in the console. */}
+        {process.env.VERCEL ? <Analytics /> : null}
       </body>
     </html>
   );

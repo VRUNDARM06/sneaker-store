@@ -29,7 +29,7 @@ export type LookupResult =
   | { kind: "ok"; data: PincodeLookup }
   | { kind: "invalid" }
   | { kind: "not_found" }
-  | { kind: "unavailable"; reason: string };
+  | { kind: "unavailable"; reason: string; retryAfterMs?: number };
 
 /**
  * What the "City" field is filled with:
@@ -186,41 +186,69 @@ export function normalizeResponse(raw: unknown, pincode: string): LookupResult {
 export type LookupOptions = {
   fetchFn?: typeof fetch;
   baseUrl?: string;
+  /** How long to wait for one answer from the service */
   timeoutMs?: number;
+  /** Extra tries after the first one */
   retries?: number;
+  /** Wait before the first retry. It doubles each time, plus a little randomness */
   retryDelayMs?: number;
+  /** The longest single wait between tries */
+  maxRetryDelayMs?: number;
+  /** Stop retrying once this much time has passed since the first try */
+  deadlineMs?: number;
+  /** After this many failed lookups in a row, stop calling the service for a while */
+  failureThreshold?: number;
+  /** How long to stop calling the service */
+  cooldownMs?: number;
   cacheTtlMs?: number;
   notFoundTtlMs?: number;
   maxCacheEntries?: number;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 };
 
 /**
  * Creates a lookup function with:
  *  - a timeout on every request
- *  - one automatic retry for network errors, 429 and 5xx responses
+ *  - retries with exponential backoff (300 ms, 600 ms, ...) and a little
+ *    randomness, for network errors, 429 and 5xx answers, within an overall deadline
+ *  - a circuit breaker: after several failed lookups in a row the service is
+ *    left alone for a while, so a broken service is not hit again and again.
+ *    After the pause, one trial request decides whether to carry on.
  *  - an in-memory cache (found and not-found results, never failures)
  *  - duplicate protection: concurrent lookups of one PIN share one request
  */
 export function createPincodeLookup(options: LookupOptions = {}) {
   const baseUrl = options.baseUrl ?? API_BASE_URL;
-  const timeoutMs = options.timeoutMs ?? 6000;
-  const retries = options.retries ?? 1;
+  const timeoutMs = options.timeoutMs ?? 4000;
+  const retries = options.retries ?? 2;
   const retryDelayMs = options.retryDelayMs ?? 300;
+  const maxRetryDelayMs = options.maxRetryDelayMs ?? 2000;
+  const deadlineMs = options.deadlineMs ?? 8000;
+  const failureThreshold = options.failureThreshold ?? 3;
+  const cooldownMs = options.cooldownMs ?? 30_000;
   const cacheTtlMs = options.cacheTtlMs ?? 24 * 60 * 60 * 1000;
   const notFoundTtlMs = options.notFoundTtlMs ?? 60 * 60 * 1000;
   const maxCacheEntries = options.maxCacheEntries ?? 500;
   const now = options.now ?? (() => Date.now());
+  const sleep =
+    options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const random = options.random ?? Math.random;
   const doFetch: typeof fetch =
     options.fetchFn ?? ((input, init) => fetch(input, init));
 
   const cache = new Map<string, { expires: number; result: LookupResult }>();
   const inFlight = new Map<string, Promise<LookupResult>>();
 
-  const sleep = (ms: number) =>
-    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  // Circuit breaker state
+  let failuresInARow = 0;
+  let openUntil = 0; // 0 = closed. Otherwise: no calls before this time
+  let trialRunning = false; // true while the single trial request runs
 
   async function request(pin: string): Promise<LookupResult> {
+    const startedAt = now();
     let reason = "The PIN code service did not respond.";
 
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -245,23 +273,72 @@ export function createPincodeLookup(options: LookupOptions = {}) {
         reason = error instanceof Error ? error.message : "Network error.";
       }
 
-      if (attempt < retries) await sleep(retryDelayMs);
+      if (attempt >= retries) break;
+
+      // Exponential backoff: 300, 600, 1200 ... (never more than the cap) plus up to 50% randomness
+      const delay =
+        Math.min(maxRetryDelayMs, retryDelayMs * 2 ** attempt) +
+        random() * retryDelayMs * 0.5;
+      if (now() - startedAt + delay >= deadlineMs) break;
+      await sleep(delay);
     }
 
     return { kind: "unavailable", reason };
   }
 
+  /** Records how a real call to the service went */
+  function recordOutcome(result: LookupResult, wasTrial: boolean) {
+    if (wasTrial) trialRunning = false;
+
+    if (result.kind === "unavailable") {
+      failuresInARow += 1;
+      if (wasTrial || failuresInARow >= failureThreshold) {
+        openUntil = now() + cooldownMs;
+      }
+    } else {
+      failuresInARow = 0;
+      openUntil = 0;
+    }
+  }
+
   return async function lookup(pin: string): Promise<LookupResult> {
     if (!isValidPincodeFormat(pin)) return { kind: "invalid" };
 
+    // Answers we already know are always served, even while the circuit is open
     const hit = cache.get(pin);
     if (hit && hit.expires > now()) return hit.result;
 
     const running = inFlight.get(pin);
     if (running) return running;
 
+    // Circuit breaker
+    let isTrial = false;
+    const t = now();
+    if (openUntil > t) {
+      return {
+        kind: "unavailable",
+        reason:
+          "The PIN code service is paused after repeated failures. Try again shortly.",
+        retryAfterMs: openUntil - t,
+      };
+    }
+    if (openUntil !== 0) {
+      // The pause is over: let exactly one request through to find out if the service is back
+      if (trialRunning) {
+        return {
+          kind: "unavailable",
+          reason: "The PIN code service is being checked. Try again shortly.",
+          retryAfterMs: 1000,
+        };
+      }
+      trialRunning = true;
+      isTrial = true;
+    }
+
     const promise = request(pin)
       .then((result) => {
+        recordOutcome(result, isTrial);
+
         if (result.kind === "ok" || result.kind === "not_found") {
           cache.set(pin, {
             expires:

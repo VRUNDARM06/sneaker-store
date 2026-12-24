@@ -33,10 +33,18 @@ export async function GET(
         { error: "Enter a valid 6-digit PIN code." },
         { status: 400 },
       );
-    default:
+    default: {
+      const retryAfter =
+        result.kind === "unavailable" && result.retryAfterMs
+          ? String(Math.max(1, Math.ceil(result.retryAfterMs / 1000)))
+          : undefined;
       return NextResponse.json(
         { error: "The PIN code service is unavailable right now." },
-        { status: 503 },
+        {
+          status: 503,
+          headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
+        },
       );
+    }
   }
 }

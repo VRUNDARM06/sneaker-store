@@ -1,31 +1,28 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { connection } from "next/server";
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
 import ProductDetail from "@/components/ProductDetail";
+import { getProduct } from "@/lib/catalog";
 
 async function ProductLoader({ params }: { params: Promise<{ id: string }> }) {
-  await connection();
   const { id } = await params;
-  const supabase = await createClient();
 
-  const { data: product } = await supabase
-    .from("products")
-    .select("*")
-    .eq("id", id)
-    .single();
+  let data: Awaited<ReturnType<typeof getProduct>>;
+  try {
+    data = await getProduct(id);
+  } catch {
+    return (
+      <p className="text-red-400">
+        Could not load this product. Please refresh the page.
+      </p>
+    );
+  }
 
-  if (!product) {
+  if (!data) {
     notFound();
   }
 
-  const { data: variants } = await supabase
-    .from("product_variants")
-    .select("id, size, color, stock")
-    .eq("product_id", id);
-
-  return <ProductDetail product={product} variants={variants ?? []} />;
+  return <ProductDetail product={data.product} variants={data.variants} />;
 }
 
 export default function ProductPage({
@@ -41,7 +38,18 @@ export default function ProductPage({
       >
         Back to shop
       </Link>
-      <Suspense fallback={<p className="text-gray-400">Loading...</p>}>
+      <Suspense
+        fallback={
+          <div aria-hidden="true" className="grid gap-10 md:grid-cols-2">
+            <div className="aspect-[4/3] animate-pulse border-2 border-gray-600 bg-ink/50" />
+            <div className="space-y-4">
+              <div className="h-6 w-1/3 animate-pulse bg-ink/50" />
+              <div className="h-10 w-2/3 animate-pulse bg-ink/50" />
+              <div className="h-24 animate-pulse bg-ink/50" />
+            </div>
+          </div>
+        }
+      >
         <ProductLoader params={params} />
       </Suspense>
     </main>
