@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
+// How many days until a sold-out size is back. Change the number, or set it to null
+// to just say "out of stock" without promising a time.
+const RESTOCK_DAYS: number | null = 2;
+
 type Variant = {
   id: string;
   size: number;
@@ -17,6 +21,14 @@ type Props = {
   color: string;
   onColorChange: (color: string) => void;
 };
+
+function outOfStockText(size: number): string {
+  const back =
+    RESTOCK_DAYS === null
+      ? ""
+      : ` Back in stock within ${RESTOCK_DAYS} ${RESTOCK_DAYS === 1 ? "day" : "days"}.`;
+  return `UK ${size} is out of stock.${back}`;
+}
 
 export default function ProductOptions({
   variants,
@@ -37,7 +49,10 @@ export default function ProductOptions({
     .sort((a, b) => a.size - b.size);
 
   const selected = sizesForColor.find((v) => v.size === size) ?? null;
-  const maxQuantity = selected ? Math.min(selected.stock, 10) : 1;
+  const soldOut = selected !== null && selected.stock <= 0;
+  const canBuy = selected !== null && !soldOut;
+  const maxQuantity = canBuy ? Math.min(selected.stock, 10) : 1;
+  const anySoldOut = sizesForColor.some((v) => v.stock <= 0);
 
   function chooseColor(c: string) {
     onColorChange(c);
@@ -46,6 +61,7 @@ export default function ProductOptions({
     setMessage("");
   }
 
+  // A sold-out size can still be chosen, so the customer sees why it cannot be bought
   function chooseSize(s: number) {
     setSize(s);
     setQuantity(1);
@@ -53,7 +69,7 @@ export default function ProductOptions({
   }
 
   async function addToCart() {
-    if (!selected) return;
+    if (!selected || selected.stock <= 0) return;
 
     setAdding(true);
     setMessage("");
@@ -136,23 +152,47 @@ export default function ProductOptions({
       <div>
         <p className="mb-2 font-bold">Size (UK)</p>
         <div className="flex flex-wrap gap-2">
-          {sizesForColor.map((v) => (
-            <button
-              key={v.id}
-              onClick={() => chooseSize(v.size)}
-              disabled={v.stock === 0}
-              className={`h-12 w-12 border-2 text-sm ${
-                v.size === size
-                  ? "border-paper bg-paper text-ink"
-                  : "border-gray-500 text-gray-300 hover:border-paper"
-              } disabled:cursor-not-allowed disabled:opacity-30`}
-            >
-              {v.size}
-            </button>
-          ))}
+          {sizesForColor.map((v) => {
+            const out = v.stock <= 0;
+            const chosen = v.size === size;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => chooseSize(v.size)}
+                aria-pressed={chosen}
+                aria-label={out ? `UK ${v.size}, out of stock` : `UK ${v.size}`}
+                className={`h-12 w-12 border-2 text-sm ${
+                  out
+                    ? chosen
+                      ? "border-gold text-gold line-through"
+                      : "border-gray-500 text-gray-400 line-through opacity-60 hover:border-gold"
+                    : chosen
+                      ? "border-paper bg-paper text-ink"
+                      : "border-gray-500 text-gray-300 hover:border-paper"
+                }`}
+              >
+                {v.size}
+              </button>
+            );
+          })}
         </div>
-        {selected && selected.stock <= 5 && (
+
+        {soldOut && selected && (
+          <p role="status" className="mt-3 text-sm font-bold text-gold">
+            {outOfStockText(selected.size)}
+          </p>
+        )}
+
+        {canBuy && selected.stock <= 5 && (
           <p className="mt-2 text-sm text-gold">Only {selected.stock} left!</p>
+        )}
+
+        {anySoldOut && !soldOut && (
+          <p className="mt-3 text-xs text-gray-400">
+            Crossed-out sizes are sold out for now. Tap one to see when it is
+            back.
+          </p>
         )}
       </div>
 
@@ -162,7 +202,8 @@ export default function ProductOptions({
         <div className="flex items-center gap-4">
           <button
             onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-            disabled={!selected}
+            disabled={!canBuy}
+            aria-label="Decrease quantity"
             className="h-10 w-10 border-2 border-gray-500 text-lg disabled:opacity-30"
           >
             −
@@ -170,7 +211,8 @@ export default function ProductOptions({
           <span className="w-6 text-center">{quantity}</span>
           <button
             onClick={() => setQuantity((q) => Math.min(maxQuantity, q + 1))}
-            disabled={!selected}
+            disabled={!canBuy}
+            aria-label="Increase quantity"
             className="h-10 w-10 border-2 border-gray-500 text-lg disabled:opacity-30"
           >
             +
@@ -181,10 +223,16 @@ export default function ProductOptions({
       {/* Add to cart */}
       <button
         onClick={addToCart}
-        disabled={!selected || adding}
+        disabled={!canBuy || adding}
         className="w-full bg-gold py-3 font-bold text-ink shadow-hard disabled:cursor-not-allowed disabled:opacity-40"
       >
-        {adding ? "Adding..." : selected ? "Add to cart" : "Select a size"}
+        {adding
+          ? "Adding..."
+          : soldOut
+            ? "Out of stock"
+            : selected
+              ? "Add to cart"
+              : "Select a size"}
       </button>
 
       {message && (
