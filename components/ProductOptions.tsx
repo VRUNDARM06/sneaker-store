@@ -1,19 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
-// How many days until a sold-out size is back. Change the number, or set it to null
-// to just say "out of stock" without promising a time.
+// What to say when a sold-out size has no restock date in the database yet.
+// (Normally the database writes the date by itself: 2 days after the size sells out.)
+// Set it to null to just say "out of stock".
 const RESTOCK_DAYS: number | null = 2;
+
+// How long "back in stock!" is shown after a size has been restocked
+const JUST_RESTOCKED_HOURS = 48;
 
 type Variant = {
   id: string;
   size: number;
   color: string;
   stock: number;
+  restock_at?: string | null;
+  restocked_at?: string | null;
 };
 
 type Props = {
@@ -22,21 +28,71 @@ type Props = {
   onColorChange: (color: string) => void;
 };
 
-function outOfStockText(size: number): string {
+function outOfStockText(v: Variant, now: number): string {
+  if (v.restock_at) {
+    const due = Date.parse(v.restock_at);
+    if (due > now) {
+      const day = new Date(due).toLocaleDateString("en-IN", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      });
+      return `UK ${v.size} is out of stock. Back in stock by ${day}.`;
+    }
+    return `UK ${v.size} is being restocked right now. Check again in a moment.`;
+  }
+
   const back =
     RESTOCK_DAYS === null
       ? ""
       : ` Back in stock within ${RESTOCK_DAYS} ${RESTOCK_DAYS === 1 ? "day" : "days"}.`;
-  return `UK ${size} is out of stock.${back}`;
+  return `UK ${v.size} is out of stock.${back}`;
 }
 
 export default function ProductOptions({
-  variants,
+  variants: shownVariants,
   color,
   onColorChange,
 }: Props) {
   const router = useRouter();
+  const [now] = useState(() => Date.now());
+
+  // Sizes that were restocked while this page was open replace the ones it was given
+  const [updates, setUpdates] = useState<Record<string, Variant>>({});
+  const variants = shownVariants.map((v) => updates[v.id] ?? v);
   const colors = Array.from(new Set(variants.map((v) => v.color)));
+
+  // A sold-out size whose restock time has passed: ask for the restock now, then show the new stock.
+  // (The database also does this by itself every 10 minutes.)
+  const dueKey = shownVariants
+    .filter(
+      (v) => v.stock <= 0 && v.restock_at && Date.parse(v.restock_at) <= now,
+    )
+    .map((v) => v.id)
+    .join(",");
+
+  useEffect(() => {
+    if (!dueKey) return;
+    let stopped = false;
+
+    (async () => {
+      const supabase = createClient();
+      await supabase.rpc("restock_due_variants");
+      const { data } = await supabase
+        .from("product_variants")
+        .select("id, size, color, stock, restock_at, restocked_at")
+        .in("id", dueKey.split(","));
+      if (stopped || !data) return;
+      setUpdates((previous) => ({
+        ...previous,
+        ...Object.fromEntries((data as Variant[]).map((v) => [v.id, v])),
+      }));
+    })();
+
+    return () => {
+      stopped = true;
+    };
+  }, [dueKey]);
 
   const [size, setSize] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
@@ -53,6 +109,11 @@ export default function ProductOptions({
   const canBuy = selected !== null && !soldOut;
   const maxQuantity = canBuy ? Math.min(selected.stock, 10) : 1;
   const anySoldOut = sizesForColor.some((v) => v.stock <= 0);
+  const justRestocked =
+    canBuy &&
+    !!selected.restocked_at &&
+    now - Date.parse(selected.restocked_at) <
+      JUST_RESTOCKED_HOURS * 3600 * 1000;
 
   function chooseColor(c: string) {
     onColorChange(c);
@@ -180,7 +241,13 @@ export default function ProductOptions({
 
         {soldOut && selected && (
           <p role="status" className="mt-3 text-sm font-bold text-gold">
-            {outOfStockText(selected.size)}
+            {outOfStockText(selected, now)}
+          </p>
+        )}
+
+        {justRestocked && selected && (
+          <p role="status" className="mt-3 text-sm font-bold text-green-400">
+            UK {selected.size} is back in stock!
           </p>
         )}
 

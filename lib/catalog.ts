@@ -82,7 +82,7 @@ export async function getProduct(
     supabase.from("products").select("*").eq("id", id).maybeSingle(),
     supabase
       .from("product_variants")
-      .select("id, size, color, stock")
+      .select("id, size, color, stock, restock_at, restocked_at")
       .eq("product_id", id),
   ]);
 
